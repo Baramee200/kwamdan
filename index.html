@@ -49,6 +49,13 @@ details summary{cursor:pointer;font-weight:600}
 td.nt{min-width:150px;font-size:.92rem}
 td.nt .free{color:var(--fg);margin-top:4px;white-space:pre-wrap;overflow-wrap:anywhere}
 textarea{resize:vertical;line-height:1.45}
+.thumbs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 10px}
+.th{position:relative}.th img{width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--line);display:block}
+.th button{position:absolute;top:-6px;right:-6px;width:28px;height:28px;border-radius:50%;padding:0;line-height:1;font-size:1.1rem;background:var(--bad);border-color:var(--bad);color:#fff}
+.imgs{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.imgs img{width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--line);cursor:zoom-in}
+#lb{position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10;cursor:zoom-out}
+#lb img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px}
 </style>
 </head>
 <body>
@@ -68,6 +75,10 @@ textarea{resize:vertical;line-height:1.45}
 <div class="cap">เลือกด่วน <span class="note">(ไม่บังคับ)</span></div>
 <div class="chips" id="chips"></div>
 <label>หมายเหตุ พิมพ์เองได้ (กด Enter เพื่อขึ้นบรรทัดใหม่)<textarea id="note" rows="3" maxlength="500"></textarea></label>
+<div class="cap">รูปภาพ <span class="note">(ไม่เกิน 3 รูป)</span></div>
+<button type="button" id="addimg">ถ่ายรูป / เลือกรูป</button>
+<input type="file" id="imgfile" accept="image/*" multiple hidden>
+<div class="thumbs" id="pthumbs"></div>
 <button class="main" id="save" disabled>บันทึก</button>
 <button type="button" id="cancel" hidden style="width:100%;margin-top:8px">ยกเลิกการแก้ไข</button>
 <p class="msg" id="msg" role="status"></p>
@@ -87,6 +98,7 @@ textarea{resize:vertical;line-height:1.45}
 </div>
 </div>
 </div>
+<div id="lb" hidden><img alt=""></div>
 <script>
 (()=>{
 const $=id=>document.getElementById(id);
@@ -97,7 +109,28 @@ const thDate=(s,long)=>new Date(s+'T00:00').toLocaleDateString('th-TH',long?{day
 let ready=false,items=[],editing=null,confirmDel=null;
 
 const TAGS=['กินยาแล้ว','ลืมกินยา','หลังตื่นนอน','ก่อนนอน','เวียนหัว','ปวดหัว','ใจสั่น','เหนื่อย','นอนน้อย','เครียด','กินเค็ม','ออกกำลังกาย'];
-let picked=new Set();
+let picked=new Set(),pics=[];
+const OKIMG=u=>typeof u==='string'&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(u);
+const imgsOf=r=>Array.isArray(r.imgs)?r.imgs.filter(OKIMG):[];
+function renderPics(){
+  $('pthumbs').innerHTML=pics.map((u,i)=>`<div class="th"><img src="${u}" alt="รูปที่ ${i+1}"><button type="button" data-rm="${i}" aria-label="ลบรูปที่ ${i+1}">×</button></div>`).join('');
+  $('addimg').disabled=pics.length>=3;
+}
+function shrink(f){return new Promise((res,rej)=>{
+  const u=URL.createObjectURL(f),im=new Image();
+  im.onload=()=>{URL.revokeObjectURL(u);const k=Math.min(1,900/Math.max(im.width,im.height)),c=document.createElement('canvas');
+    c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.72))};
+  im.onerror=()=>{URL.revokeObjectURL(u);rej()};im.src=u})}
+$('addimg').onclick=()=>$('imgfile').click();
+$('imgfile').onchange=async()=>{
+  const fs=[...$('imgfile').files];$('imgfile').value='';
+  for(const f of fs){if(pics.length>=3)break;
+    try{pics.push(await shrink(f))}catch(e){$('msg').textContent='ใช้รูปนี้ไม่ได้ ลองรูปแบบ JPG หรือ PNG'}}
+  renderPics();
+};
+$('pthumbs').onclick=e=>{const i=e.target.dataset.rm;if(i==null)return;pics.splice(+i,1);renderPics()};
+$('lb').onclick=()=>{$('lb').hidden=true};
+addEventListener('keydown',e=>{if(e.key==='Escape')$('lb').hidden=true});
 function renderChips(){
   $('chips').innerHTML=TAGS.map(t=>`<button type="button" data-tag="${esc(t)}" aria-pressed="${picked.has(t)}">${esc(t)}</button>`).join('');
 }
@@ -108,11 +141,11 @@ const slot=t=>t>='04:00'&&t<'12:00'?'เช้า':t>='12:00'&&t<'17:00'?'กล
 const bp=r=>r.m.map(v=>v.s+'/'+v.d);
 const pulse=r=>r.m.map(v=>v.p??'–');
 function render(){
-  $('history').innerHTML=items.length?`<table><thead><tr><th>วันเวลา</th><th>ความดัน</th><th>ชีพจร</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>${items.map(r=>`<tr><td style="white-space:nowrap">${thDate(r.date,1)}<br><span class="note">${esc(r.time)}</span></td><td><b>${bp(r).map(esc).join('<br>')}</b></td><td>${pulse(r).map(esc).join('<br>')}</td><td class="nt"><div class="tags">${tagsOf(r).map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>${r.note?`<div class="free">${esc(r.note)}</div>`:''}</td><td><button data-edit="${esc(r.id)}">แก้</button> <button data-del="${esc(r.id)}">${confirmDel===r.id?'ยืนยันลบ':'ลบ'}</button></td></tr>`).join('')}</tbody></table>`:'<p class="note">เมื่อบันทึกค่าแรกแล้ว รายการจะแสดงที่นี่</p>';
+  $('history').innerHTML=items.length?`<table><thead><tr><th>วันเวลา</th><th>ความดัน</th><th>ชีพจร</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>${items.map(r=>`<tr><td style="white-space:nowrap">${thDate(r.date,1)}<br><span class="note">${esc(r.time)}</span></td><td><b>${bp(r).map(esc).join('<br>')}</b></td><td>${pulse(r).map(esc).join('<br>')}</td><td class="nt"><div class="tags">${tagsOf(r).map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>${r.note?`<div class="free">${esc(r.note)}</div>`:''}${imgsOf(r).length?`<div class="imgs">${imgsOf(r).map((u,i)=>`<img src="${u}" data-view="${esc(r.id)}" data-i="${i}" alt="รูปที่ ${i+1} แตะเพื่อขยาย">`).join('')}</div>`:''}</td><td><button data-edit="${esc(r.id)}">แก้</button> <button data-del="${esc(r.id)}">${confirmDel===r.id?'ยืนยันลบ':'ลบ'}</button></td></tr>`).join('')}</tbody></table>`:'<p class="note">เมื่อบันทึกค่าแรกแล้ว รายการจะแสดงที่นี่</p>';
 }
 
 function resetForm(){
-  editing=null;$('form').reset();picked=new Set();renderChips();const n=new Date();
+  editing=null;$('form').reset();picked=new Set();pics=[];renderChips();renderPics();const n=new Date();
   $('date').value=ymd(n);$('time').value=pad(n.getHours())+':'+pad(n.getMinutes());
   $('formTitle').textContent='บันทึกค่าใหม่';$('save').textContent='บันทึก';$('cancel').hidden=true;
 }
@@ -128,14 +161,15 @@ function readSet(i){
 const KEY='bp-diary';
 let mem='[]',useMem=false;
 const WARN='เบราว์เซอร์นี้ไม่ยอมให้เก็บข้อมูลถาวร ข้อมูลจะหายเมื่อปิดหน้านี้ กรุณากด "สำรองข้อมูล" หลังบันทึก หรือเปิดไฟล์ด้วย Chrome/Safari โดยตรง';
+try{localStorage.setItem('__t','1');localStorage.removeItem('__t')}catch(e){useMem=true}
 function rd(){if(!useMem)try{return localStorage.getItem(KEY)}catch(e){useMem=true}return mem}
-function wr(v){if(!useMem)try{localStorage.setItem(KEY,v);return}catch(e){useMem=true}mem=v;$('status').textContent=WARN}
+function wr(v){if(useMem){mem=v;return}localStorage.setItem(KEY,v)} // quota error throws to caller
 const load=()=>{const v=JSON.parse(rd()||'[]');if(!Array.isArray(v))throw 0;return v};
 const sort=()=>items.sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
 function store(next){ // write first, then show
   wr(JSON.stringify(next));items=next;sort();render();
 }
-const fail=()=>'บันทึกไม่สำเร็จ พื้นที่เบราว์เซอร์อาจเต็มหรือถูกปิดกั้น';
+const fail=()=>'บันทึกไม่สำเร็จ พื้นที่เบราว์เซอร์อาจเต็ม (ลองลดจำนวนรูป หรือกดสำรองข้อมูลแล้วลบรายการเก่า)';
 
 $('form').addEventListener('submit',async e=>{
   e.preventDefault();if(!ready)return;
@@ -143,7 +177,7 @@ $('form').addEventListener('submit',async e=>{
   try{m=[readSet(1),readSet(2)].filter(Boolean);if(!m.length)throw 'กรอกค่าความดันก่อนบันทึก';
     if(!$('date').value||!$('time').value)throw 'เลือกวันที่และเวลา'}
   catch(err){$('msg').textContent=err;return}
-  const rec={date:$('date').value,time:$('time').value,m,tags:TAGS.filter(t=>picked.has(t)),note:$('note').value.trim()};
+  const rec={date:$('date').value,time:$('time').value,m,tags:TAGS.filter(t=>picked.has(t)),note:$('note').value.trim(),imgs:[...pics]};
   const old=editing&&items.find(r=>r.id===editing);
   const id=old?old.id:Date.now().toString(36)+Math.random().toString(36).slice(2,6);
   try{
@@ -157,9 +191,10 @@ $('form').addEventListener('submit',async e=>{
 });
 $('cancel').onclick=()=>{resetForm();$('msg').textContent=''};
 $('history').onclick=async e=>{
-  const {edit,del}=e.target.dataset;
+  const {edit,del,view,i}=e.target.dataset;
+  if(view){const r=items.find(x=>x.id===view),u=r&&imgsOf(r)[+i];if(u){$('lb').firstElementChild.src=u;$('lb').hidden=false}return}
   if(edit){const r=items.find(x=>x.id===edit);if(!r)return;resetForm();editing=r.id;
-    $('date').value=r.date;$('time').value=r.time;$('note').value=r.note||'';picked=new Set(tagsOf(r));renderChips();
+    $('date').value=r.date;$('time').value=r.time;$('note').value=r.note||'';picked=new Set(tagsOf(r));renderChips();pics=imgsOf(r);renderPics();
     r.m.forEach((v,i)=>['s','d','p'].forEach(k=>$(k+(i+1)).value=v[k]??''));
     $('formTitle').textContent='แก้ไขรายการ';$('save').textContent='บันทึกการแก้ไข';$('cancel').hidden=false;
     $('form').scrollIntoView({behavior:'smooth'})}
@@ -178,13 +213,15 @@ function save(filename,data){
 $('csv').onclick=()=>{
   const l=[...items].reverse();if(!l.length){$('dmsg').textContent='ยังไม่มีข้อมูล';return}
   const q=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
-  const rows=[['วันที่','เวลา','ตัวบน1','ตัวล่าง1','ชีพจร1','ตัวบน2','ตัวล่าง2','ชีพจร2','หมายเหตุ','พิมพ์เพิ่มเติม']];
-  l.forEach(r=>{const[a,b={}]=r.m;rows.push([r.date,r.time,a.s,a.d,a.p,b.s,b.d,b.p,tagsOf(r).join(' · '),r.note])});
+  const rows=[['วันที่','เวลา','ตัวบน1','ตัวล่าง1','ชีพจร1','ตัวบน2','ตัวล่าง2','ชีพจร2','หมายเหตุ','พิมพ์เพิ่มเติม','จำนวนรูป']];
+  l.forEach(r=>{const[a,b={}]=r.m;rows.push([r.date,r.time,a.s,a.d,a.p,b.s,b.d,b.p,tagsOf(r).join(' · '),r.note,imgsOf(r).length])});
   save('blood-pressure-'+ymd(new Date())+'.csv','﻿'+rows.map(r=>r.map(q).join(',')).join('\r\n'));
 };
-$('png').onclick=()=>{
+$('png').onclick=async()=>{
   if(!items.length){$('dmsg').textContent='ยังไม่มีข้อมูล';return}
-  const l=items.slice(0,100),W=800,rowH=r=>Math.max(50,Math.max(r.m.length,(r.tags&&r.tags.length?1:0)+(r.note||'').split('\n').length)*20+30),H=120+l.reduce((a,r)=>a+rowH(r),0)+(items.length>100?30:0),k=1.5;
+  const l=items.slice(0,100),W=800,rowH=r=>Math.max(50,Math.max(r.m.length*20,((r.tags&&r.tags.length?1:0)+(r.note||'').split('\n').length)*20+(imgsOf(r).length?80:0))+30),H=120+l.reduce((a,r)=>a+rowH(r),0)+(items.length>100?30:0),k=1.5;
+  const cache=new Map();
+  await Promise.all(l.flatMap(imgsOf).map(u=>new Promise(res=>{const im=new Image();im.onload=()=>{cache.set(u,im);res()};im.onerror=res;im.src=u})));
   const c=document.createElement('canvas');c.width=W*k;c.height=H*k;const g=c.getContext('2d');g.scale(k,k);
   g.fillStyle='#fff';g.fillRect(0,0,W,H);
   const t=(s,x,y,size=15,bold)=>{g.fillStyle='#14262e';g.font=`${bold?700:400} ${size}px "IBM Plex Sans Thai",sans-serif`;g.fillText(s,x,y)};
@@ -200,11 +237,12 @@ $('png').onclick=()=>{
     const ln=[];tagsOf(r).length&&ln.push(tagsOf(r).join(' · '));
     (r.note||'').split('\n').forEach(x=>ln.push(x));
     while(ln.length&&!ln[ln.length-1].trim())ln.pop();
-    ln.forEach((s,j)=>t(fit(s,320),X[4],y+j*20,14))});
+    ln.forEach((s,j)=>t(fit(s,320),X[4],y+j*20,14));
+    imgsOf(r).forEach((u,j)=>{const im=cache.get(u);if(!im)return;const q=72/Math.max(im.width,im.height),w=im.width*q,h=im.height*q;g.drawImage(im,X[4]+j*80,y+ln.length*20-6,w,h)})});
   if(items.length>100)t('แสดง 100 รายการล่าสุด ดูทั้งหมดได้จากไฟล์ CSV',30,H-14,13);
   c.toBlob(b=>save('blood-pressure-'+ymd(new Date())+'.png',b),'image/png');
 };
-const valid=r=>r&&typeof r.id==='string'&&/^\d{4}-\d\d-\d\d$/.test(r.date)&&/^\d\d:\d\d$/.test(r.time)&&(r.tags==null||Array.isArray(r.tags))&&Array.isArray(r.m)&&r.m.length&&r.m.every(v=>v&&Number.isFinite(v.s)&&Number.isFinite(v.d)&&(v.p==null||Number.isFinite(v.p)));
+const valid=r=>r&&typeof r.id==='string'&&/^\d{4}-\d\d-\d\d$/.test(r.date)&&/^\d\d:\d\d$/.test(r.time)&&(r.tags==null||Array.isArray(r.tags))&&(r.imgs==null||(Array.isArray(r.imgs)&&r.imgs.length<=3&&r.imgs.every(OKIMG)))&&Array.isArray(r.m)&&r.m.length&&r.m.every(v=>v&&Number.isFinite(v.s)&&Number.isFinite(v.d)&&(v.p==null||Number.isFinite(v.p)));
 $('backup').onclick=()=>save('bp-backup-'+ymd(new Date())+'.json',JSON.stringify(items));
 $('restore').onclick=()=>$('file').click();
 $('file').onchange=async()=>{
